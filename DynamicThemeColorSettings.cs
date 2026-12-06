@@ -89,6 +89,13 @@ namespace DynamicThemeColor
             set => SetValue(ref _enableHarmonyDetailsPanelBrush, value);
         }
         
+        private bool _syncPlayniteAchievements = true;
+        public bool SyncPlayniteAchievements
+        {
+            get => _syncPlayniteAchievements;
+            set => SetValue(ref _syncPlayniteAchievements, value);
+        }
+
         // Advanced
         private bool _alwaysEnabledContrastImprovements = false;
         public bool AlwaysEnabledContrastImprovements

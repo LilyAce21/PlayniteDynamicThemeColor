@@ -1,7 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -30,6 +33,37 @@ namespace DynamicThemeColor
         private readonly ConcurrentDictionary<Guid, (CorePalette Palette, uint SeedColor)> _paletteCache = new ConcurrentDictionary<Guid, (CorePalette, uint)>();
         
         private CancellationTokenSource _cts;
+
+        // Playnite Achievements (PA) color bridge. PA copies the theme colors into its own PlayAch.* resources
+        // when it applies its appearance, and nothing refreshes that copy afterwards. These are the PA brushes
+        // that should follow the dynamic colors.
+        private static readonly HashSet<string> PlayniteAchievementsSyncedKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "PlayAch.Brush.Text",
+            "PlayAch.Brush.Text.Secondary",
+            "PlayAch.Brush.Text.Tertiary",
+            "PlayAch.Brush.Glyph",
+            "PlayAch.Brush.Accent",
+            "PlayAch.Brush.Selection",
+            "PlayAch.Brush.Button.Background.Hover",
+            "PlayAch.Brush.Button.Background.Selected",
+            "PlayAch.Brush.Button.Background.Pressed",
+            "PlayAch.Brush.Control.Background.Hover",
+            "PlayAch.Brush.Grid.HeaderGripper.Hover",
+            "PlayAch.Brush.Grid.HeaderGripper.Pressed",
+            "PlayAch.Brush.Grid.RowHoverBackground",
+            "PlayAch.Brush.Grid.RowSelectedBackground",
+            "PlayAch.Brush.Progress.Fill",
+            "PlayAch.Brush.Progress.Border",
+            "PlayAch.Brush.ScrollBar.Thumb.Hover",
+            "PlayAch.Brush.ScrollBar.Thumb.Pressed"
+        };
+
+        private readonly Dictionary<string, SolidColorBrush> _paLastPublished = new Dictionary<string, SolidColorBrush>(StringComparer.Ordinal);
+        private bool _paBridgeResolved;
+        private bool _paBridgeWarned;
+        private MethodInfo _paApplyMethod;
+        private FieldInfo _paAppearanceChangedField;
 
         public override Guid Id { get; } = Guid.Parse("a7a76873-8465-4273-a8a6-d460550ce627");
 
@@ -251,27 +285,143 @@ namespace DynamicThemeColor
             );
 
             // Theme Specific
-            switch (PlayniteApi.ApplicationSettings.DesktopTheme ?? string.Empty)
-            { 
-                case var theme when IsTheme("Harmony", theme):
-                    ApplyBrushes(
-                        // --- Surfaces & Window Backdrops ---
-                        ("MainWindowBackgroundBrush", CreateFrozenBrush(windowBackground)),                 // Main Window Background
-                        
-                        // --- Controls, Inputs & Buttons ---
-                        ("PlayButtonTextBrush", CreateFrozenBrush(onAccentColor)),                          // Text play button
-                        ("ButtonMouseOverBackgroundBrush", CreateFrozenBrush(buttonBackground, 128)),     // Hover over game quick actions
-                        ("SecondaryBrush", CreateFrozenBrush(altPropertiesButton)),                         // Unused but I use it as alternative disabled Properties Button
-                        ("MainPanelBackgroundBrush", CreateFrozenBrush(accentColor))                        // Used by borders from checkboxes, but I can't see it
-                        
-                        // This is most likely not used, I just keep it to remember it
-                        // ("SidebarItemBackgroundBrush", CreateFrozenBrush(palette.Neutral[90], 13))
-                    );
-
-                    if (Settings.Settings.EnableHarmonyDetailsPanelBrush)
-                        ApplyBrushes(("DetailsViewPanelBackgroundBrush", CreateFrozenBrush(cardBackground)));
+            var currentTheme = PlayniteApi.ApplicationSettings.DesktopTheme ?? string.Empty;
+            if (IsTheme("Harmony", currentTheme))
+            {
+                ApplyBrushes(
+                    // --- Surfaces & Window Backdrops ---
+                    ("MainWindowBackgroundBrush", CreateFrozenBrush(windowBackground)),                 // Main Window Background
                     
-                    break;
+                    // --- Controls, Inputs & Buttons ---
+                    ("PlayButtonTextBrush", CreateFrozenBrush(onAccentColor)),                          // Text play button
+                    ("ButtonMouseOverBackgroundBrush", CreateFrozenBrush(buttonBackground, 128)),     // Hover over game quick actions
+                    ("SecondaryBrush", CreateFrozenBrush(altPropertiesButton)),                         // Unused but I use it as alternative disabled Properties Button
+                    ("MainPanelBackgroundBrush", CreateFrozenBrush(accentColor))                        // Used by borders from checkboxes, but I can't see it
+                );
+
+                if (Settings.Settings.EnableHarmonyDetailsPanelBrush)
+                    ApplyBrushes(("DetailsViewPanelBackgroundBrush", CreateFrozenBrush(cardBackground)));
+            }
+            else if (IsTheme("FusionY", currentTheme) || IsTheme("FusionX", currentTheme))
+            {
+                ApplyFusionProfile(accentColor, onAccentColor);
+            }
+
+            // Make Playnite Achievements follow the new colors
+            SyncPlayniteAchievements();
+        }
+
+        // FusionX / FusionY use their own accent brush and color names instead of Harmony's
+        private void ApplyFusionProfile(uint accent, uint onAccent)
+        {
+            var hover = MixColors(accent, 0xFFFFFFFF, 0.20);
+            var selected = MixColors(accent, 0xFFFFFFFF, 0.45);
+            var dark = MixColors(accent, 0xFF000000, 0.25);
+
+            ApplyBrushes(
+                ("AccentIdleBrush", CreateFrozenBrush(accent)),
+                ("AccentHoverBrush", CreateFrozenBrush(hover)),
+                ("AccentSelectedBrush", CreateFrozenBrush(selected)),
+                ("AccentDisabledBrush", CreateFrozenBrush(accent, 96)),
+                ("PlayButtonTextBrush", CreateFrozenBrush(onAccent)),
+                ("GridItemBackgroundBrush", Brushes.Transparent)
+            );
+
+            ApplyColors(
+                ("GlyphColor", accent),
+                ("HighlightGlyphColor", accent),
+                ("AccentHoverColor", hover),
+                ("AccentSelectedColor", selected),
+                ("HoverColor", dark)
+            );
+        }
+
+        // --- Playnite Achievements bridge ---
+
+        private bool ResolvePlayniteAchievementsBridge()
+        {
+            if (_paBridgeResolved) return true;
+
+            var assembly = AppDomain.CurrentDomain.GetAssemblies()
+                .FirstOrDefault(a => string.Equals(a.GetName().Name, "PlayniteAchievements", StringComparison.OrdinalIgnoreCase));
+            if (assembly == null) return false;
+
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+
+            var resourceService = assembly.GetType("PlayniteAchievements.Services.UI.PlayAchResourceService", false);
+            var appearanceHelper = assembly.GetType("PlayniteAchievements.Models.Achievements.RarityAppearanceHelper", false);
+
+            // PlayAchResourceService.Apply(ResourceDictionary, overrides, settings) resolves every PlayAch token
+            // from the current Playnite theme resources into the dictionary it is given.
+            _paApplyMethod = resourceService?.GetMethods(flags).FirstOrDefault(m =>
+                m.Name == "Apply" &&
+                m.GetParameters().Length == 3 &&
+                m.GetParameters()[0].ParameterType == typeof(ResourceDictionary));
+            _paAppearanceChangedField = appearanceHelper?.GetField("AppearanceChanged", flags);
+
+            if (_paApplyMethod == null)
+            {
+                if (!_paBridgeWarned)
+                {
+                    _paBridgeWarned = true;
+                    Logger.Warn("Playnite Achievements is loaded, but its resource service could not be found. Its views will not follow the dynamic colors.");
+                }
+                return false;
+            }
+
+            _paBridgeResolved = true;
+            Logger.Info("Playnite Achievements color bridge active.");
+            return true;
+        }
+
+        private void SyncPlayniteAchievements()
+        {
+            if (Settings?.Settings == null || !Settings.Settings.SyncPlayniteAchievements) return;
+
+            try
+            {
+                if (!ResolvePlayniteAchievementsBridge()) return;
+
+                // Let PA work out its own token values (including the transparent hover/pressed variants)
+                // from the theme colors that were just applied.
+                var fresh = new ResourceDictionary();
+                _paApplyMethod.Invoke(null, new object[] { fresh, null, null });
+
+                var changed = false;
+                foreach (DictionaryEntry entry in fresh)
+                {
+                    var key = entry.Key as string;
+                    var brush = entry.Value as SolidColorBrush;
+                    if (key == null || brush == null || !PlayniteAchievementsSyncedKeys.Contains(key)) continue;
+
+                    if (_paLastPublished.TryGetValue(key, out var last) &&
+                        last.Color == brush.Color &&
+                        Math.Abs(last.Opacity - brush.Opacity) < 0.001) continue;
+
+                    // The application's own dictionary wins over the merged dictionary PA swaps in,
+                    // so PA re-applying its tokens when a tab opens can no longer freeze these.
+                    Application.Current.Resources[key] = brush;
+                    _paLastPublished[key] = brush;
+                    changed = true;
+                }
+
+                if (changed) RaisePlayniteAchievementsAppearanceChanged();
+            }
+            catch (Exception e)
+            {
+                Logger.Warn(e, "Failed to sync colors to Playnite Achievements");
+            }
+        }
+
+        private void RaisePlayniteAchievementsAppearanceChanged()
+        {
+            try
+            {
+                (_paAppearanceChangedField?.GetValue(null) as EventHandler)?.Invoke(null, EventArgs.Empty);
+            }
+            catch (Exception e)
+            {
+                Logger.Debug(e, "Playnite Achievements appearance refresh failed");
             }
         }
 
@@ -360,6 +510,32 @@ namespace DynamicThemeColor
             {
                 Application.Current.Resources[resource] = brush;
             }
+        }
+
+        private static void ApplyColors(params (string resource, uint argb)[] colors)
+        {
+            foreach (var (resource, argb) in colors)
+            {
+                Application.Current.Resources[resource] = Color.FromArgb(
+                    255,
+                    (byte)((argb >> 16) & 0xFF),
+                    (byte)((argb >> 8) & 0xFF),
+                    (byte)(argb & 0xFF));
+            }
+        }
+
+        private static uint MixColors(uint start, uint end, double amount)
+        {
+            amount = Math.Max(0.0, Math.Min(1.0, amount));
+
+            uint Lerp(int shift)
+            {
+                var a = (int)((start >> shift) & 0xFF);
+                var b = (int)((end >> shift) & 0xFF);
+                return (uint)(byte)Math.Round(a + (b - a) * amount);
+            }
+
+            return 0xFF000000u | (Lerp(16) << 16) | (Lerp(8) << 8) | Lerp(0);
         }
 
         private static SolidColorBrush CreateFrozenBrush(uint argb, byte a = 255)

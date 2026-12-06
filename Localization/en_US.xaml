@@ -39,6 +39,9 @@
     <sys:String x:Key="LOCDynamicThemeColorHarmonyDetailsPanel">Override Details Panel Background</sys:String>
     <sys:String x:Key="LOCDynamicThemeColorHarmonyDetailsPanelTooltip" xml:space="preserve">default: not checked&#x0a;&#x0a;Replaces Harmony's default texture with a solid dynamic color.&#x0a;&#x0a;Disabling this requires a Playnite restart to take effect.</sys:String>
     
+    <sys:String x:Key="LOCDynamicThemeColorSyncAchievements">Recolor Playnite Achievements</sys:String>
+    <sys:String x:Key="LOCDynamicThemeColorSyncAchievementsTooltip" xml:space="preserve">default: checked&#x0a;&#x0a;Playnite Achievements copies the theme colors once at startup, so the achievement panels,&#x0a;progress bars and rarity displays embedded in your theme would keep the startup color.&#x0a;When checked, they are refreshed every time the dynamic colors change.&#x0a;&#x0a;Does nothing if Playnite Achievements is not installed.</sys:String>
+
     <sys:String x:Key="LOCDynamicThemeColorRestartRequiredTitle">Restart Required</sys:String>
     <sys:String x:Key="LOCDynamicThemeColorRestartRequiredMsg" xml:space="preserve">A theme setting was changed that requires Playnite to restart to take effect.&#x0a;&#x0a;Please restart Playnite when you are ready.</sys:String>
     
