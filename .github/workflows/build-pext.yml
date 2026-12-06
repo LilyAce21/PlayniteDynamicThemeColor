@@ -1,0 +1,39 @@
+name: Build .pext
+
+on:
+  push:
+    branches: [fusiony-support]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build
+        run: dotnet build DynamicThemeColor.csproj -c Release -o out
+
+      - name: Package
+        shell: pwsh
+        run: |
+          Get-ChildItem out -Recurse -Include *.pdb,*.deps.json,Playnite.SDK.dll,*.xml -Exclude extension.yaml | Remove-Item -Force
+          Get-ChildItem out -Recurse | Select-Object -ExpandProperty FullName
+          Compress-Archive -Path out\* -DestinationPath DynamicThemeColor.zip
+          Move-Item DynamicThemeColor.zip DynamicThemeColor_FusionY.pext
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: fusiony-build-${{ github.run_number }}
+          name: FusionY build ${{ github.run_number }}
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: DynamicThemeColor_FusionY.pext
