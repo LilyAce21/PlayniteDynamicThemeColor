@@ -82,6 +82,13 @@ namespace DynamicThemeColor
         }
         
         // Theme Specific
+        private bool _enableMythosBackground = false;
+        public bool EnableMythosBackground
+        {
+            get => _enableMythosBackground;
+            set => SetValue(ref _enableMythosBackground, value);
+        }
+
         private bool _enableHarmonyDetailsPanelBrush = false;
         public bool EnableHarmonyDetailsPanelBrush
         {
@@ -196,7 +203,8 @@ namespace DynamicThemeColor
         {
             _plugin.SavePluginSettings(Settings);
 
-            if (EditingClone.EnableHarmonyDetailsPanelBrush && !Settings.EnableHarmonyDetailsPanelBrush)
+            if ((EditingClone.EnableHarmonyDetailsPanelBrush && !Settings.EnableHarmonyDetailsPanelBrush) ||
+                (EditingClone.EnableMythosBackground && !Settings.EnableMythosBackground))
             {
                 _plugin.PlayniteApi.Dialogs.ShowMessage(
                     ResourceProvider.GetString("LOCDynamicThemeColorRestartRequiredMsg"),

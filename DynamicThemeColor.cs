@@ -249,6 +249,15 @@ namespace DynamicThemeColor
             var scrollbarInactiveThumb = palette.Neutral[20];
             var progressbarBackground = palette.NeutralVariant[15];
             
+            // Mythos has its own accent resources; the generic Playnite brushes below would break its layout.
+            var currentTheme = PlayniteApi.ApplicationSettings.DesktopTheme ?? string.Empty;
+            if (IsTheme("Mythos", currentTheme))
+            {
+                ApplyMythosProfile(palette, accentColor, onAccentColor);
+                SyncPlayniteAchievements();
+                return;
+            }
+
             // Notes are for the default theme
             ApplyBrushes(
                 // --- Surfaces & Window Backdrops ---
@@ -285,7 +294,6 @@ namespace DynamicThemeColor
             );
 
             // Theme Specific
-            var currentTheme = PlayniteApi.ApplicationSettings.DesktopTheme ?? string.Empty;
             if (IsTheme("Harmony", currentTheme))
             {
                 ApplyBrushes(
@@ -309,6 +317,52 @@ namespace DynamicThemeColor
 
             // Make Playnite Achievements follow the new colors
             SyncPlayniteAchievements();
+        }
+
+        // Mythos: recolor the things that already follow its accent settings (play/install buttons,
+        // links, tags, selection highlights). The black window background is opt-in.
+        private void ApplyMythosProfile(CorePalette palette, uint accent, uint onAccent)
+        {
+            var light = MixColors(accent, 0xFFFFFFFF, 0.20);
+            var highlight = MixColors(accent, 0xFFFFFFFF, 0.35);
+            var darker = MixColors(accent, 0xFF000000, 0.15);
+
+            // Mythos draws white text on its play/install buttons, so keep their fill dark enough to read.
+            var button = accent;
+            for (var i = 0; i < 12 && ColorUtils.LStarFromArgb(button) > 58; i++)
+                button = MixColors(button, 0xFF000000, 0.08);
+            var buttonTop = MixColors(button, 0xFFFFFFFF, 0.18);
+
+            ApplyBrushes(
+                ("AccentIdleBrush", CreateFrozenBrush(accent)),
+                ("AccentIdleBrushDarker", CreateFrozenBrush(darker)),
+                ("AccentHighlightBrush", CreateFrozenBrush(highlight)),
+                ("AccentDisabledBrush", CreateFrozenBrush(accent, 96)),
+                ("TagBackgroundBrush", CreateFrozenBrush(accent, 77)),
+                ("TagTextBrush", CreateFrozenBrush(highlight)),
+                ("TagBackgroundHoverBrush", CreateFrozenBrush(light)),
+                ("PlayButtonBackgroundBrush", CreateFrozenVerticalGradient(buttonTop, button)),
+                ("PlayButtonBackgroundHoverBrush", CreateFrozenBrush(button))
+            );
+
+            ApplyColors(
+                ("AccentIdleColor", accent),
+                ("AccentSelectedColor", light),
+                ("HighlightGlyphColor", accent)
+            );
+
+            if (Settings.Settings.EnableMythosBackground)
+            {
+                var top = palette.Neutral[10];
+                var bottom = palette.Neutral[4];
+
+                ApplyBrushes(
+                    ("WindowBackgroundBrush", CreateFrozenVerticalGradient(top, bottom, -0.2)),
+                    ("ControlBackgroundBrush", CreateFrozenBrush(bottom, 230))
+                );
+
+                ApplyColors(("PopupBackgroundColor", palette.NeutralVariant[6]));
+            }
         }
 
         // FusionX / FusionY use their own accent brush and color names instead of Harmony's
@@ -536,6 +590,15 @@ namespace DynamicThemeColor
             }
 
             return 0xFF000000u | (Lerp(16) << 16) | (Lerp(8) << 8) | Lerp(0);
+        }
+
+        private static LinearGradientBrush CreateFrozenVerticalGradient(uint topArgb, uint bottomArgb, double startY = 0.0)
+        {
+            Color ToColor(uint argb) => Color.FromArgb(255, (byte)((argb >> 16) & 0xFF), (byte)((argb >> 8) & 0xFF), (byte)(argb & 0xFF));
+
+            var brush = new LinearGradientBrush(ToColor(topArgb), ToColor(bottomArgb), new Point(0.5, startY), new Point(0.5, 1));
+            brush.Freeze();
+            return brush;
         }
 
         private static SolidColorBrush CreateFrozenBrush(uint argb, byte a = 255)
